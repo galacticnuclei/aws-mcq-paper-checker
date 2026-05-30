@@ -1,6 +1,10 @@
+from pathlib import Path
 import pandas as pd
 
-answer_key_df = pd.read_csv("../answers.csv")
+BASE_DIR = Path(__file__).resolve().parent.parent
+ANSWER_KEY_FILE = BASE_DIR / "answers.csv"
+
+answer_key_df = pd.read_csv(ANSWER_KEY_FILE)
 
 ANSWER_KEY = dict(
     zip(answer_key_df["qnum"], answer_key_df["ans"])
