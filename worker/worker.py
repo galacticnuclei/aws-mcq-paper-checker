@@ -21,7 +21,7 @@ sqs = boto3.client(
 )
 
 engine = create_engine(
-    "sqlite:///../backend/results.db"
+    "postgresql+psycopg2://mcquser:mcq14258@localhost:5432/mcqdb"
 )
 
 os.makedirs("downloads", exist_ok=True)
