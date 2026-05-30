@@ -2,38 +2,44 @@
 
 ## Overview
 
-This project is a MCQ evaluation system built using Python with AWS integration. Users upload student answer sheets in CSV format through a FastAPI API. The uploaded files are stored in Amazon S3, queued for processing using Amazon SQS, evaluated asynchronously by a worker running on Amazon EC2, and the results are stored in a SQLite database.
+This project is a cloud-based MCQ evaluation system built using Python and AWS services. Users upload student answer sheets in CSV format through a FastAPI API. Uploaded files are stored in Amazon S3, queued for asynchronous processing using Amazon SQS, evaluated by a Dockerized worker running on Amazon EC2, and the results are stored in PostgreSQL.
 
-The architecture follows an event-driven design, decoupling file uploads from evaluation tasks to improve scalability and responsiveness.
+The system follows an event-driven architecture that decouples file uploads from evaluation tasks, improving scalability, responsiveness, and fault tolerance.
 
 ---
 
 ## Architecture
 
-
+```text
 User
- ↓
+↓
 FastAPI Upload API
- ↓
+↓
 Amazon S3
- ↓
+↓
 Amazon SQS
- ↓
-EC2 Worker
- ↓
-SQLite Database
+↓
+Dockerized Worker (EC2)
+↓
+PostgreSQL
+
+Worker
+↓
+Prometheus Metrics Endpoint
+```
 
 ### Workflow
 
 1. User uploads a CSV answer sheet through the FastAPI endpoint.
 2. FastAPI uploads the file to Amazon S3.
-3. FastAPI sends a processing job to Amazon SQS.
-4. An EC2-hosted worker continuously polls the queue.
-5. The worker downloads the CSV from S3.
-6. The worker compares answers against the answer key.
-7. The worker calculates the score.
-8. Results are stored in SQLite.
-9. The SQS message is deleted after successful processing.
+3. FastAPI sends a processing message to Amazon SQS.
+4. A Dockerized worker running on Amazon EC2 continuously polls the queue.
+5. The worker downloads the answer sheet from S3.
+6. The worker evaluates answers against the answer key.
+7. The worker calculates the final score.
+8. Results are stored in PostgreSQL.
+9. The SQS message is deleted only after successful processing.
+10. The worker exposes Prometheus-compatible metrics for monitoring.
 
 ---
 
@@ -55,7 +61,48 @@ SQLite Database
 
 ### Database
 
-* SQLite
+* PostgreSQL
+
+### DevOps & Infrastructure
+
+* Docker
+* Linux (Amazon Linux 2023)
+
+### Monitoring
+
+* Prometheus Client
+
+---
+
+## Key Features
+
+### Event-Driven Processing
+
+The API is completely decoupled from evaluation logic through Amazon SQS, allowing uploads to remain responsive regardless of processing workload.
+
+### Containerized Worker
+
+The evaluation worker is packaged and deployed using Docker, ensuring a consistent runtime environment and simplified deployment.
+
+### Reliable Message Processing
+
+Messages are removed from SQS only after successful evaluation and database insertion, reducing the risk of data loss.
+
+### Duplicate Detection
+
+The worker prevents duplicate processing by checking whether a file has already been evaluated before inserting results.
+
+### Persistent Storage
+
+Evaluation results are stored in PostgreSQL, providing a production-grade relational database instead of file-based storage.
+
+### Fault Tolerance
+
+Worker exceptions are caught and logged, allowing the service to continue processing future jobs.
+
+### Monitoring and Observability
+
+The worker exposes Prometheus-compatible metrics for throughput, latency, and error tracking, enabling operational visibility into the evaluation pipeline.
 
 ---
 
@@ -69,43 +116,20 @@ mcqchecker/
 ├── backend/
 │   ├── main.py
 │   ├── database.py
-│   ├── check_db.py
-│   └── results.db
+│   └── ...
 │
 ├── worker/
 │   ├── evaluator.py
 │   ├── worker.py
+│   ├── requirements.txt
 │   └── downloads/
 │
+├── monitoring/
+│   └── prometheus.yml
+│
+├── Dockerfile.worker
+│
 └── README.md
-```
-
----
-
-## Input Format
-
-### Answer Key
-
-answers.csv
-
-```csv
-qnum,ans
-1,A
-2,B
-3,C
-4,D
-5,A
-```
-
-### Student Answer Sheet
-
-```csv
-qnum,ans
-1,A
-2,B
-3,C
-4,D
-5,A
 ```
 
 ---
@@ -131,9 +155,7 @@ Example:
 
 ---
 
-## Running the Application
-
-### Start FastAPI
+## Running the API
 
 ```bash
 cd backend
@@ -149,72 +171,59 @@ http://127.0.0.1:8000/docs
 
 ---
 
-### Start Worker on EC2
+## Running the Worker with Docker
+
+Build the image:
 
 ```bash
-cd ~/mcqchecker/worker
-
-python3 worker.py
+docker build -f Dockerfile.worker -t mcq-worker .
 ```
 
-Or run in the background:
+Run the worker:
 
 ```bash
-nohup python3 worker.py > worker.log 2>&1 &
+docker run --rm \
+  -v ~/.aws:/root/.aws:ro \
+  mcq-worker
 ```
+
+---
+
+## Monitoring
+
+The worker exposes Prometheus-compatible metrics through an HTTP metrics endpoint.
+
+Tracked metrics include:
+
+* Total papers processed
+* Worker error count
+* Paper processing latency
+
+Example metrics:
+
+```text
+papers_processed_total
+worker_errors_total
+paper_processing_seconds
+```
+
+These metrics can be scraped by Prometheus for operational monitoring and performance analysis.
 
 ---
 
 ## Viewing Results
 
-Using the helper script:
+Connect to PostgreSQL:
 
 ```bash
-cd backend
-
-python3 check_db.py
+psql -h localhost -U mcquser -d mcqdb
 ```
 
-Or directly with SQLite:
-
-```bash
-sqlite3 results.db
-```
+Query results:
 
 ```sql
 SELECT * FROM results;
 ```
-
----
-
-## Reliability Features
-
-### Asynchronous Processing
-
-Uploads are decoupled from evaluation through Amazon SQS, ensuring the API remains responsive even during heavy workloads.
-
-### Error Handling
-
-The worker catches exceptions and continues processing future jobs without crashing.
-
-### Duplicate Protection
-
-Before inserting a result into the database, the worker checks whether the filename has already been processed.
-
-### Message Acknowledgement
-
-SQS messages are deleted only after successful evaluation and database insertion.
-
----
-
-## Future Improvements
-
-* Replace SQLite with PostgreSQL or Amazon RDS.
-* Add Prometheus metrics and Grafana dashboards.
-* Support multiple worker instances.
-* Implement EC2 Auto Scaling based on queue depth.
-* Add authentication and role-based access control.
-* Support negative marking and custom scoring schemes.
 
 ---
 
@@ -226,7 +235,25 @@ This project demonstrates:
 * Cloud object storage using Amazon S3
 * Asynchronous messaging using Amazon SQS
 * Background job processing on Amazon EC2
-* Database integration using SQLAlchemy
+* Containerization using Docker
+* PostgreSQL database administration
+* SQLAlchemy integration
 * Event-driven architecture design
 * AWS IAM credential management
 * Fault-tolerant worker design
+* Linux server administration
+* Application monitoring with Prometheus metrics
+* Basic observability and performance instrumentation
+
+---
+
+## Future Improvements
+
+* Deploy a full Prometheus + Grafana monitoring stack
+* Dockerize the FastAPI service
+* Deploy the API directly on EC2
+* Support multiple worker instances
+* Implement EC2 Auto Scaling based on queue depth
+* Add authentication and role-based access control
+* Support negative marking and custom scoring schemes
+* Migrate PostgreSQL to Amazon RDS
